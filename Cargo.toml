@@ -39,7 +39,7 @@ dirs = "6"
 # encrypts the vault with XChaCha20-Poly1305. The key is wiped from memory
 # when the vault locks.
 argon2 = "0.5"
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 zeroize = "1"
 base64 = "0.22"
 # Updates: asks GitHub for the latest release, downloads it, and checks it
