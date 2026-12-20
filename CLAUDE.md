@@ -30,7 +30,7 @@ CI (`.github/workflows/ci.yml`, windows-latest) runs `cargo build --locked --all
 It's one binary crate. `src/main.rs` holds `Workspace`, the root view, which owns everything else:
 
 - **Documents**: one tab per open file, each with its own `EditorState`.
-- **Child views**: `Explorer`, `ChangesView`, `NotesPanel` and `CredentialsPanel` (the right sidebar's tabs), `BranchesPanel` (and the `MergeDialog`, `NewBranchDialog` and `MessageDialog` while they show), the optional `TerminalPanel` (which holds a `TerminalView` for each split terminal), and the `ProjectPicker` while it shows.
+- **Child views**: `Explorer`, `ChangesView`, `NotesPanel`, `CredentialsPanel`, `BranchesPanel` (and the `MergeDialog`, `NewBranchDialog` and `MessageDialog` while they show), the optional `TerminalPanel` (which holds a `TerminalView` for each split terminal), and the `ProjectPicker` while it shows.
 - **Repository state**: the `git::Repo` and the `Timeline`.
 
 **How the views talk:**
@@ -83,7 +83,7 @@ It's one binary crate. `src/main.rs` holds `Workspace`, the root view, which own
 - `ProjectPicker` wraps the kit's searchable `ListState`. It leaves out the project showing, so Enter goes back to the previous one.
 
 **Notes (`notes.rs`):**
-- `NotesPanel` shows the notes and to-dos of the explorer's folder, in the Notes tab of the right sidebar. `Workspace` calls `set_project` wherever the explorer's folder changes (`Workspace::new`, `show_folder`, `switch_project`).
+- `NotesPanel` shows the notes and to-dos of the explorer's folder, in a panel at the right. `Workspace` calls `set_project` wherever the explorer's folder changes (`Workspace::new`, `show_folder`, `switch_project`).
 - They're stored on the `Project` in `Projects` (`notes`, `todos`), so they live in the config folder, never in the repository. `set_notes` adds a folder to the list the first time it gets notes.
 - Each change updates the global at once and writes `projects.json` after `SAVE_DELAY`. `on_app_quit` writes anything still pending.
 - `set_value` on a kit input sends no `Change` event, so loading a project's notes doesn't store them back.
@@ -92,7 +92,7 @@ It's one binary crate. `src/main.rs` holds `Workspace`, the root view, which own
 - `vault.rs` is the store, with no UI: one file, `credentials.vault` in the config folder, shared by every project. It's JSON holding the Argon2id cost and salt, and the credentials encrypted with XChaCha20-Poly1305 under the key made from the master password. A wrong password and an altered file both fail decryption (`VaultError::WrongPassword`). The cost is read from the file, and `Cost::is_sane` refuses one that would ask for absurd memory.
 - Making the key takes a fraction of a second in a release build, so `Vault::create`, `Vault::unlock` and `NewKey::make` run in `cx.background_spawn`. `Cargo.toml` builds `argon2` and `blake2` optimized in debug builds too; tests use a tiny `TEST_COST`.
 - Secrets are wiped where it's cheap: the key is `Zeroizing`, and `Credential` wipes its strings on drop (so it can't be built with `..` from another value). `Credential`'s `Debug` leaves the secret out. Text in the kit's input fields can't be wiped; `clear_form` empties them.
-- `CredentialsPanel` is created once in `Workspace::new`, so the vault stays unlocked across project switches. It's the Credentials tab of the right sidebar (`Workspace::side_panel`, a `SidePanel`; Notes is the other tab, and `render_side_tabs` draws the tabs). Screens: `Create`, `Locked`, `Open(Vault)`; when open, the list is on top and `Pane` says what shows under it (a form takes the whole height).
+- `CredentialsPanel` is created once in `Workspace::new`, so the vault stays unlocked across project switches. It shows in a tab of the main area, last, after the files and the Changes tab, and handled like it: `credentials_open` and `credentials_active` beside `changes_open` and `changes_active`, `credentials_tab_index`, and `other_tab_active` where code means "a file isn't showing". The tab stays open across project switches. `CredentialsEvent::Close` (Enter copied the password, or Escape) runs `leave_credentials`, which shows the file again and leaves the tab open; Ctrl+W and the tab's × close it. Screens: `Create`, `Locked`, `Open(Vault)`; when open, `Pane` says what the right side shows.
 - The chosen credential's notes show in a read-only `Textarea` (`notes_view`), so they can be selected and copied; `sync_notes_view` sets its text on render when the selection changes.
 - The list's rows hold copies without secrets (`Credential::without_secret`), searched by `vault::search`. Enter in the list is caught with `capture_action::<Confirm>` to copy the password: a click on a row confirms it too, but without dispatching `Confirm`, so a click only selects.
 - `touch` restarts the 15-minute auto-lock (`LOCK_AFTER`). A copied password is cleared from the clipboard after `CLEAR_AFTER` (and on quit) if it's still there.

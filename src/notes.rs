@@ -35,6 +35,11 @@ pub fn open_count(todos: &[Todo]) -> usize {
     todos.iter().filter(|todo| !todo.done).count()
 }
 
+/// What the workspace needs to hear about.
+pub enum NotesEvent {
+    Close,
+}
+
 pub struct NotesPanel {
     /// The project the notes belong to: the explorer's folder.
     folder: Option<PathBuf>,
@@ -46,6 +51,8 @@ pub struct NotesPanel {
     _save_task: Option<Task<()>>,
     _subscriptions: [Subscription; 3],
 }
+
+impl EventEmitter<NotesEvent> for NotesPanel {}
 
 impl Focusable for NotesPanel {
     /// The to-do field's.
@@ -252,6 +259,14 @@ impl Render for NotesPanel {
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_done(cx))),
                         )
                     })
+                    .child(
+                        Button::new("close-notes")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .tooltip(format!("Hide notes ({})", crate::shortcut("Alt+B")))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(NotesEvent::Close))),
+                    ),
             )
             .child(div().flex_none().px_3().child(Input::new(&self.new_todo).small()))
             .child(
