@@ -60,7 +60,7 @@ use timeline::Timeline;
 use explorer::{Explorer, ExplorerEvent};
 use git_branches::{Branch, MergeOutcome, SyncStatus};
 use markdown::{EmbeddedImages, Links, Target};
-use notes::{NotesEvent, NotesPanel};
+use notes::NotesPanel;
 use projects::{ProjectPicker, ProjectPickerEvent, Projects};
 use terminal_panel::{SplitDown, SplitRight, TerminalPanel, TerminalPanelEvent};
 use updater::{Release, UpdateState, Updater, UpdaterEvent};
@@ -132,7 +132,7 @@ const PLAIN_TEXT: &str = "text";
 const TOOLBAR_HEIGHT: Pixels = px(44.);
 const MIN_TERMINAL_HEIGHT: Pixels = px(80.);
 const MIN_SIDEBAR_WIDTH: Pixels = px(140.);
-const MIN_NOTES_WIDTH: Pixels = px(200.);
+const MIN_SIDE_WIDTH: Pixels = px(240.);
 /// How long typing pauses before the gutter's change markers update.
 const MARKER_DELAY: Duration = Duration::from_millis(150);
 /// How often to check the repository for commits, checkouts and staging.
@@ -510,7 +510,14 @@ impl FpsMeter {
 enum Resize {
     Terminal { start_y: Pixels, start_height: Pixels },
     Sidebar { start_x: Pixels, start_width: Pixels },
-    Notes { start_x: Pixels, start_width: Pixels },
+    SidePanel { start_x: Pixels, start_width: Pixels },
+}
+
+/// What the right sidebar shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SidePanel {
+    Notes,
+    Credentials,
 }
 
 struct Workspace {
@@ -528,10 +535,11 @@ struct Workspace {
     explorer: Entity<Explorer>,
     sidebar_visible: bool,
     sidebar_width: Pixels,
-    /// The project's notes and to-dos, in a panel at the right.
+    /// The project's notes and to-dos, a tab of the right sidebar.
     notes: Entity<NotesPanel>,
-    notes_visible: bool,
-    notes_width: Pixels,
+    /// The right sidebar's tab, while it shows.
+    side_panel: Option<SidePanel>,
+    side_width: Pixels,
     /// The list of branches under the title bar's branch button, and where
     /// that button was last drawn, to put the list under it.
     branches: Entity<BranchesPanel>,
@@ -549,10 +557,9 @@ struct Workspace {
     /// A branch operation running, and what it's doing.
     git_busy: Option<SharedString>,
     _git_task: Option<Task<()>>,
-    /// The credentials vault, over the window while it shows. It belongs to
-    /// no project, and stays unlocked across project switches.
+    /// The credentials vault, a tab of the right sidebar. It belongs to no
+    /// project, and stays unlocked across project switches.
     credentials: Entity<CredentialsPanel>,
-    credentials_visible: bool,
     /// Checks for new versions and installs them.
     updater: Entity<Updater>,
     /// The terminals, once one has been opened.
@@ -641,7 +648,6 @@ impl Workspace {
             // The status bar shows a download, and a restart waiting.
             cx.observe(&updater, |_, _, cx| cx.notify()),
             cx.subscribe_in(&explorer, window, Self::on_explorer_event),
-            cx.subscribe_in(&notes, window, Self::on_notes_event),
             cx.subscribe_in(&credentials, window, Self::on_credentials_event),
             cx.subscribe_in(&branches, window, Self::on_branches_event),
             // The status bar counts the to-dos left.
@@ -687,8 +693,8 @@ impl Workspace {
             sidebar_visible: true,
             sidebar_width: px(240.),
             notes,
-            notes_visible: false,
-            notes_width: px(300.),
+            side_panel: None,
+            side_width: px(340.),
             branches,
             branches_visible: false,
             branch_button: Rc::default(),
@@ -700,7 +706,6 @@ impl Workspace {
             git_busy: None,
             _git_task: None,
             credentials,
-            credentials_visible: false,
             updater,
             terminal: None,
             terminal_visible: false,
@@ -1036,7 +1041,6 @@ impl Workspace {
             self.close_picker(window, cx);
             return;
         }
-        self.hide_credentials(window, cx);
         let current = self.default_folder(cx);
         let picker = cx.new(|cx| ProjectPicker::new(&current, window, cx));
         let subscription = cx.subscribe_in(&picker, window, Self::on_picker_event);
@@ -1075,60 +1079,75 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Show the notes and to-dos, with the cursor in the to-do field, or
-    /// hide them.
+    /// Show the notes and to-dos in the right sidebar, with the cursor in
+    /// the to-do field, or hide them.
     fn toggle_notes(&mut self, _: &ToggleNotes, window: &mut Window, cx: &mut Context<Self>) {
-        if self.notes_visible {
-            self.hide_notes(window, cx);
-            return;
-        }
-        self.notes_visible = true;
-        self.notes.read(cx).focus_handle(cx).focus(window, cx);
-        cx.notify();
-    }
-
-    fn hide_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.notes_visible = false;
-        if self.notes.read(cx).has_focus(window, cx) {
-            self.focus_active(window, cx);
-        }
-        cx.notify();
-    }
-
-    fn on_notes_event(
-        &mut self,
-        _: &Entity<NotesPanel>,
-        event: &NotesEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            NotesEvent::Close => self.hide_notes(window, cx),
+        if self.side_panel == Some(SidePanel::Notes) {
+            self.hide_side_panel(window, cx);
+        } else {
+            self.show_side_panel(SidePanel::Notes, window, cx);
         }
     }
 
-    /// Show the credentials, with the cursor in the search box (or the
-    /// master password field while they're locked), or hide them.
+    /// Show the credentials in the right sidebar, with the cursor in the
+    /// search box (or the master password field while they're locked), or
+    /// hide them.
     fn toggle_credentials(&mut self, _: &ToggleCredentials, window: &mut Window, cx: &mut Context<Self>) {
-        if self.credentials_visible {
-            self.hide_credentials(window, cx);
-            return;
+        if self.side_panel == Some(SidePanel::Credentials) {
+            self.hide_side_panel(window, cx);
+        } else {
+            self.show_side_panel(SidePanel::Credentials, window, cx);
         }
-        self.close_picker(window, cx);
-        self.credentials_visible = true;
-        self.credentials.update(cx, |credentials, cx| credentials.shown(window, cx));
+    }
+
+    fn show_side_panel(&mut self, panel: SidePanel, window: &mut Window, cx: &mut Context<Self>) {
+        self.side_panel = Some(panel);
+        match panel {
+            SidePanel::Notes => self.notes.read(cx).focus_handle(cx).focus(window, cx),
+            SidePanel::Credentials => {
+                self.close_picker(window, cx);
+                self.credentials.update(cx, |credentials, cx| credentials.shown(window, cx));
+            }
+        }
         cx.notify();
     }
 
-    fn hide_credentials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.credentials_visible {
-            return;
-        }
-        self.credentials_visible = false;
-        if self.credentials.read(cx).contains_focus(window, cx) {
+    fn hide_side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had_focus = match self.side_panel {
+            Some(SidePanel::Notes) => self.notes.read(cx).has_focus(window, cx),
+            Some(SidePanel::Credentials) => self.credentials.read(cx).contains_focus(window, cx),
+            None => return,
+        };
+        self.side_panel = None;
+        if had_focus {
             self.focus_active(window, cx);
         }
         cx.notify();
+    }
+
+    /// The right sidebar's tabs, and a button that hides it.
+    fn render_side_tabs(&self, panel: SidePanel, cx: &mut Context<Self>) -> impl IntoElement {
+        TabBar::new("side-tabs")
+            .selected_index(match panel {
+                SidePanel::Notes => 0,
+                SidePanel::Credentials => 1,
+            })
+            .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                let panel = if *ix == 0 { SidePanel::Notes } else { SidePanel::Credentials };
+                this.show_side_panel(panel, window, cx);
+            }))
+            .child(Tab::new().label("Notes"))
+            .child(Tab::new().label("Credentials"))
+            .suffix(
+                div().h_flex().h_full().items_center().px_1().child(
+                    Button::new("hide-side-panel")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Close)
+                        .tooltip("Hide")
+                        .on_click(cx.listener(|this, _, window, cx| this.hide_side_panel(window, cx))),
+                ),
+            )
     }
 
     fn on_credentials_event(
@@ -1139,7 +1158,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
-            CredentialsEvent::Close => self.hide_credentials(window, cx),
+            CredentialsEvent::Close => {
+                if self.side_panel == Some(SidePanel::Credentials) {
+                    self.hide_side_panel(window, cx);
+                }
+            }
             CredentialsEvent::Notice(message) => self.set_status(message.clone(), false, cx),
         }
     }
@@ -1157,7 +1180,6 @@ impl Workspace {
             return;
         }
         self.close_picker(window, cx);
-        self.hide_credentials(window, cx);
         self.branches_visible = true;
         self.branches.update(cx, |panel, cx| panel.shown(window, cx));
         cx.notify();
@@ -1975,8 +1997,8 @@ impl Workspace {
         let doc = self.active_document().filter(|_| !self.changes_active);
         let checks = MenuChecks {
             sidebar: self.sidebar_visible,
-            notes: self.notes_visible,
-            credentials: self.credentials_visible,
+            notes: self.side_panel == Some(SidePanel::Notes),
+            credentials: self.side_panel == Some(SidePanel::Credentials),
             changes: self.changes_open,
             terminal: self.terminal_visible,
             soft_wrap: self.soft_wrap,
@@ -3552,7 +3574,9 @@ impl Workspace {
             .id("credentials-status")
             .flex_none()
             .cursor_pointer()
-            .when(self.credentials_visible, |button| button.text_color(theme.foreground))
+            .when(self.side_panel == Some(SidePanel::Credentials), |button| {
+                button.text_color(theme.foreground)
+            })
             .hover(|style| style.text_color(theme.foreground))
             .child(Icon::new(LucideIcon::KeyRound).xsmall())
             .tooltip(|window, cx| {
@@ -3571,7 +3595,7 @@ impl Workspace {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .when(self.notes_visible, |button| button.text_color(theme.foreground))
+            .when(self.side_panel == Some(SidePanel::Notes), |button| button.text_color(theme.foreground))
             .hover(|style| style.text_color(theme.foreground))
             .child(Icon::new(LucideIcon::ListTodo).xsmall())
             .when(open_todos > 0, |button| button.child(open_todos.to_string()))
@@ -3678,7 +3702,7 @@ impl Render for Workspace {
         let viewport = window.viewport_size();
         let max_terminal_height = (viewport.height - px(204.)).max(MIN_TERMINAL_HEIGHT);
         let max_sidebar_width = (viewport.width - px(300.)).max(MIN_SIDEBAR_WIDTH);
-        let max_notes_width = (viewport.width - px(300.)).max(MIN_NOTES_WIDTH);
+        let max_side_width = (viewport.width - px(300.)).max(MIN_SIDE_WIDTH);
         let terminal = self
             .terminal
             .clone()
@@ -3720,7 +3744,7 @@ impl Render for Workspace {
                 )
         });
 
-        let notes = self.notes_visible.then(|| {
+        let side_panel = self.side_panel.map(|panel| {
             div()
                 .h_flex()
                 .flex_none()
@@ -3739,20 +3763,24 @@ impl Render for Workspace {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                this.resizing = Some(Resize::Notes {
+                                this.resizing = Some(Resize::SidePanel {
                                     start_x: event.position.x,
-                                    start_width: this.notes_width,
+                                    start_width: this.side_width,
                                 });
                                 cx.stop_propagation();
                             }),
                         ),
                 )
                 .child(
-                    div()
-                        .w(self.notes_width)
+                    v_flex()
+                        .w(self.side_width)
                         .h_full()
                         .bg(sidebar_bg)
-                        .child(self.notes.clone()),
+                        .child(self.render_side_tabs(panel, cx))
+                        .child(div().flex_1().min_h_0().map(|body| match panel {
+                            SidePanel::Notes => body.child(self.notes.clone()),
+                            SidePanel::Credentials => body.child(self.credentials.clone()),
+                        })),
                 )
         });
 
@@ -3827,13 +3855,13 @@ impl Render for Workspace {
                         this.sidebar_width = (start_width + (event.position.x - start_x))
                             .clamp(MIN_SIDEBAR_WIDTH, max_sidebar_width);
                     }
-                    Resize::Notes {
+                    Resize::SidePanel {
                         start_x,
                         start_width,
                     } => {
                         // The panel's left edge: dragging left widens it.
-                        this.notes_width = (start_width - (event.position.x - start_x))
-                            .clamp(MIN_NOTES_WIDTH, max_notes_width);
+                        this.side_width = (start_width - (event.position.x - start_x))
+                            .clamp(MIN_SIDE_WIDTH, max_side_width);
                     }
                 }
                 cx.notify();
@@ -3874,7 +3902,7 @@ impl Render for Workspace {
                                 this.child(self.render_terminal_panel(&terminal, cx))
                             }),
                     )
-                    .children(notes),
+                    .children(side_panel),
             )
             .child(self.render_status_bar(cx))
             // The list of projects, over everything near the top, as in Zed.
@@ -3966,34 +3994,6 @@ impl Render for Workspace {
                                 .when_some(height, |frame, height| frame.h(height))
                                 .child(dialog),
                         ),
-                )
-            })
-            // The credentials, over a dimmed window. A click outside closes
-            // them, and doesn't reach what's underneath.
-            .when(self.credentials_visible, |root| {
-                let width = px(800.).min(viewport.width - px(32.));
-                let height = px(520.).min(viewport.height - px(96.)).max(px(240.));
-                root.child(
-                    div()
-                        .id("credentials-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(hsla(0., 0., 0., 0.3))
-                        .occlude()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| this.hide_credentials(window, cx)),
-                        ),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(48.))
-                        .left_0()
-                        .right_0()
-                        .h_flex()
-                        .justify_center()
-                        .child(div().w(width).h(height).child(self.credentials.clone())),
                 )
             })
     }

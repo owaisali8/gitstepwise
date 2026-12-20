@@ -81,8 +81,8 @@ was made. Step through until you've seen everything, then commit.
   back to it, or when Gitstepwise starts without a folder or file to open.
 - A project's terminals keep running while another project shows, and its edit
   timeline keeps recording.
-- Each project has its own **notes and to-do list**, in a panel at the right
-  (View → Notes and To-do, the to-do icon in the status bar, or Ctrl+Alt+B).
+- Each project has its own **notes and to-do list**, in the Notes tab of the
+  right sidebar (View → Notes and To-do, the to-do icon in the status bar, or Ctrl+Alt+B).
   Type a to-do and press Enter; tick it off when it's done. The status bar
   counts the to-dos left. They're kept with the list of projects, not in the
   project, so they never show up as changes.
@@ -92,15 +92,17 @@ was made. Step through until you've seen everything, then commit.
 **Credentials**
 
 - A vault for API keys, passwords, server logins and any other secret, in
-  place of a text file (View → Credentials, the key icon in the status bar, or
-  Ctrl+Alt+K). It belongs to no project: every project sees the same one.
+  place of a text file. It's the Credentials tab of the right sidebar, next to
+  Notes (View → Credentials, the key icon in the status bar, or Ctrl+Alt+K). It
+  belongs to no project: every project sees the same one.
 - The first time, choose a master password. The vault is encrypted with it, and
   locks again after 15 minutes without use, or with **Lock**.
 - Type to find a credential by its name, username, host or notes. Enter copies
   its password and closes the vault; Ctrl+Enter copies the username. A copied
   password is cleared from the clipboard after 30 seconds.
 - Each credential has a name, a username, a password or key, a host or URL, and
-  notes. Only the name is needed.
+  notes. Only the name is needed. The search and the list are at the top, and
+  the chosen credential under them. Its notes can be selected and copied.
 - The vault is `credentials.vault`, next to `projects.json`. Back it up like any
   file: without the master password it can't be read. If you forget the master
   password, there's no way to get the credentials back.
@@ -293,7 +295,7 @@ starts again from the new commit.
 | `src/explorer.rs` | The file explorer |
 | `src/file_icons.rs` | The explorer's icon and color for each kind of file |
 | `src/markdown.rs` | Where the Markdown preview's links and images lead |
-| `src/notes.rs` | Each project's notes and to-do list, in a panel at the right |
+| `src/notes.rs` | Each project's notes and to-do list, in the right sidebar |
 | `src/projects.rs` | The list of projects and the picker to switch between them |
 | `src/terminal.rs` | The integrated terminal |
 | `src/terminal_panel.rs` | The terminal panel: split terminals and their header |

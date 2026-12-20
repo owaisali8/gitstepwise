@@ -1,6 +1,6 @@
 //! The credentials panel: find a stored password, API key or login and copy
-//! it, or add, change and remove credentials. It opens over the window, and
-//! it's the same in every project. The vault itself is in `vault.rs`.
+//! it, or add, change and remove credentials. It's a tab of the right
+//! sidebar, and it's the same in every project. The vault itself is in `vault.rs`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -27,7 +27,6 @@ const MIN_PASSWORD_LEN: usize = 8;
 /// What a hidden secret shows: always the same, so it doesn't give away
 /// the length.
 const HIDDEN: &str = "••••••••••••";
-const LABEL_WIDTH: Pixels = px(120.);
 
 gpui_kit::actions!(
     credentials,
@@ -197,6 +196,9 @@ pub struct CredentialsPanel {
     repeat: Entity<InputState>,
     list: Entity<ListState<CredentialList>>,
     form: Form,
+    /// The chosen credential's notes, read-only, so they can be selected
+    /// and copied.
+    notes_view: Entity<TextareaState>,
     focus_handle: FocusHandle,
     /// The secret last copied, to take off the clipboard if it's still there.
     copied: Option<Zeroizing<String>>,
@@ -244,6 +246,7 @@ impl CredentialsPanel {
             }),
         };
         let list = cx.new(|cx| ListState::new(CredentialList::default(), window, cx).searchable(true));
+        let notes_view = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 400));
 
         let mut subscriptions = vec![
             cx.subscribe_in(&list, window, Self::on_list_event),
@@ -287,6 +290,7 @@ impl CredentialsPanel {
             repeat,
             list,
             form,
+            notes_view,
             focus_handle: cx.focus_handle(),
             copied: None,
             _lock_task: None,
@@ -775,22 +779,33 @@ impl CredentialsPanel {
         }
     }
 
+    /// Put the chosen credential's notes in the read-only field that shows
+    /// them, when they've changed.
+    fn sync_notes_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let notes = self
+            .selected_id(cx)
+            .and_then(|id| self.vault()?.get(id))
+            .map(|credential| credential.notes.clone())
+            .unwrap_or_default();
+        if self.notes_view.read(cx).value() != notes.as_str() {
+            self.notes_view.update(cx, |view, cx| view.set_value(notes, window, cx));
+        }
+    }
+
     // ---- Drawing -------------------------------------------------------------
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let count = self.vault().map(|vault| vault.credentials().len());
         h_flex()
-            .h(px(40.))
+            .h(px(32.))
             .flex_none()
             .items_center()
-            .gap_2()
-            .pl_4()
-            .pr_2()
+            .gap_1()
+            .pl_3()
+            .pr_1()
             .border_b_1()
             .border_color(theme.border)
-            .child(Icon::new(LucideIcon::KeyRound).small().text_color(theme.muted_foreground))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Credentials"))
             .when_some(count, |row, count| {
                 row.child(
                     div()
@@ -805,7 +820,8 @@ impl CredentialsPanel {
                     Button::new("change-master-password")
                         .ghost()
                         .xsmall()
-                        .label("Change Master Password…")
+                        .icon(IconName::Settings)
+                        .tooltip("Change the master password")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.back(window, cx);
                             this.pane = Pane::ChangePassword;
@@ -822,14 +838,6 @@ impl CredentialsPanel {
                         .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))),
                 )
             })
-            .child(
-                Button::new("close-credentials")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Close)
-                    .tooltip("Close (Esc)")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(CredentialsEvent::Close))),
-            )
     }
 
     /// Choosing the master password, or typing it to unlock.
@@ -858,13 +866,14 @@ impl CredentialsPanel {
             .items_center()
             .justify_center()
             .gap_3()
-            .px_8()
+            .px_4()
             .child(Icon::new(icon).large().text_color(muted))
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().text_lg().text_center().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().max_w(px(440.)).text_sm().text_center().text_color(muted).child(intro))
             .child(
                 v_flex()
-                    .w(px(320.))
+                    .w_full()
+                    .max_w(px(320.))
                     .gap_2()
                     .mt_2()
                     .child(Input::new(&self.password).mask_toggle())
@@ -896,14 +905,16 @@ impl CredentialsPanel {
             })
     }
 
-    /// A label and what goes with it, in a row.
+    /// A label over what goes with it: the sidebar is narrow.
     fn row(label: &'static str, muted: Hsla, content: impl IntoElement) -> Div {
-        h_flex()
-            .items_center()
-            .gap_2()
-            .min_h(px(28.))
-            .child(div().w(LABEL_WIDTH).flex_none().text_sm().text_color(muted).child(label))
-            .child(content)
+        v_flex()
+            .gap_0p5()
+            .child(Self::label(label, muted))
+            .child(h_flex().items_center().gap_1().min_h(px(24.)).child(content))
+    }
+
+    fn label(label: &'static str, muted: Hsla) -> Div {
+        div().text_xs().text_color(muted).child(label)
     }
 
     fn render_credential(&self, credential: &Credential, cx: &mut Context<Self>) -> impl IntoElement {
@@ -976,13 +987,21 @@ impl CredentialsPanel {
                     ),
             )
             .when(!credential.username.is_empty(), |column| {
-                column.child(
-                    Self::row("Username", muted, value(credential.username.clone())).child(copy(Field::Username, 0)),
-                )
+                column.child(Self::row(
+                    "Username",
+                    muted,
+                    h_flex().flex_1().min_w_0().gap_1().child(value(credential.username.clone())).child(copy(Field::Username, 0)),
+                ))
             })
             .when(!credential.secret.is_empty(), |column| {
-                column.child(
-                    Self::row("Password or key", muted, secret)
+                column.child(Self::row(
+                    "Password or key",
+                    muted,
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(secret)
                         .child(
                             Button::new("reveal-secret")
                                 .ghost()
@@ -996,19 +1015,25 @@ impl CredentialsPanel {
                                 })),
                         )
                         .child(copy(Field::Secret, 1)),
-                )
+                ))
             })
             .when(!credential.url.is_empty(), |column| {
-                column.child(Self::row("Host or URL", muted, value(credential.url.clone())).child(copy(Field::Url, 2)))
+                column.child(Self::row(
+                    "Host or URL",
+                    muted,
+                    h_flex().flex_1().min_w_0().gap_1().child(value(credential.url.clone())).child(copy(Field::Url, 2)),
+                ))
             })
             .when(!credential.notes.is_empty(), |column| {
+                // Read-only text, so it can be selected and copied.
                 column.child(
-                    h_flex()
-                        .items_start()
-                        .gap_2()
-                        .pt_1()
-                        .child(div().w(LABEL_WIDTH).flex_none().text_sm().text_color(muted).child("Notes"))
-                        .child(div().flex_1().min_w_0().text_sm().child(credential.notes.clone())),
+                    v_flex().gap_0p5().child(Self::label("Notes", muted)).child(
+                        Textarea::new(&self.notes_view)
+                            .readonly(true)
+                            .appearance(false)
+                            .small()
+                            .text_sm(),
+                    ),
                 )
             })
     }
@@ -1038,11 +1063,10 @@ impl CredentialsPanel {
             ))
             .child(Self::row("Host or URL", muted, field(&self.form.url)))
             .child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(div().w(LABEL_WIDTH).flex_none().pt_1().text_sm().text_color(muted).child("Notes"))
-                    .child(div().flex_1().min_w_0().h(px(96.)).child(Textarea::new(&self.form.notes).h_full())),
+                v_flex()
+                    .gap_0p5()
+                    .child(Self::label("Notes", muted))
+                    .child(div().h(px(120.)).child(Textarea::new(&self.form.notes).h_full())),
             )
             .when_some(self.error.clone(), |column, error| {
                 column.child(div().text_sm().text_color(danger).child(error))
@@ -1250,34 +1274,34 @@ impl CredentialsPanel {
 }
 
 impl Render for CredentialsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_notes_view(window, cx);
         let border = cx.theme().border;
         let body = if self.is_open() {
             // The list is out of reach while a form is open, so a click
             // there can't leave the form half done.
+            // In the narrow sidebar the list is on top and the chosen
+            // credential under it. A form takes the whole height.
             let in_form = self.pane != Pane::View;
-            h_flex()
+            v_flex()
                 .size_full()
-                .child(
-                    div()
-                        .relative()
-                        .w(px(300.))
-                        .h_full()
-                        .flex_none()
-                        .border_r_1()
-                        .border_color(border)
-                        .when(in_form, |column| column.opacity(0.5))
-                        .child(List::new(&self.list).search_placeholder("Search credentials…"))
-                        .when(in_form, |column| column.child(div().absolute().inset_0().occlude())),
-                )
+                .when(!in_form, |column| {
+                    column.child(
+                        div()
+                            .h(relative(0.4))
+                            .flex_none()
+                            .border_b_1()
+                            .border_color(border)
+                            .child(List::new(&self.list).search_placeholder("Search credentials…")),
+                    )
+                })
                 .child(
                     div()
                         .id("credential-pane")
                         .flex_1()
-                        .min_w_0()
-                        .h_full()
+                        .min_h_0()
                         .overflow_y_scroll()
-                        .p_4()
+                        .p_3()
                         .child(self.render_pane(cx)),
                 )
                 .into_any_element()
@@ -1292,10 +1316,8 @@ impl Render for CredentialsPanel {
             .on_action(cx.listener(Self::close))
             .capture_action(cx.listener(Self::on_confirm))
             .size_full()
-            .popover_style(cx)
-            .occlude()
             .overflow_hidden()
-            .child(self.render_header(cx))
+            .when(self.is_open(), |panel| panel.child(self.render_header(cx)))
             .child(div().flex_1().min_h_0().child(body))
             .child(self.render_footer(cx))
     }
