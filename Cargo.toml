@@ -38,7 +38,7 @@ dirs = "6"
 # The credentials vault: a key made from the master password with Argon2id
 # encrypts the vault with XChaCha20-Poly1305. The key is wiped from memory
 # when the vault locks.
-argon2 = "0.5"
+argon2 = "0.6"
 chacha20poly1305 = "0.10"
 zeroize = "1"
 base64 = "0.22"
