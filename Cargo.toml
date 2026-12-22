@@ -34,7 +34,7 @@ trash = "5"
 # Images embedded in Markdown as data: URLs, for the preview.
 data-url = "0.3"
 # The config folder, where the list of projects is kept.
-dirs = "6"
+dirs = "7"
 # The credentials vault: a key made from the master password with Argon2id
 # encrypts the vault with XChaCha20-Poly1305. The key is wiped from memory
 # when the vault locks.
