@@ -41,7 +41,7 @@ dirs = "6"
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
 zeroize = "1"
-base64 = "0.22"
+base64 = "0.23"
 # Updates: asks GitHub for the latest release, downloads it, and checks it
 # against the SHA-256 digest GitHub lists for it.
 ureq = { version = "3", features = ["json"] }
