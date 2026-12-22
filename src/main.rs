@@ -12,11 +12,14 @@
 
 mod branches;
 mod changes;
+mod clone;
 mod credentials;
 mod explorer;
 mod file_icons;
 mod git;
 mod git_branches;
+mod git_clone;
+mod github;
 mod markdown;
 mod notes;
 mod projects;
@@ -55,6 +58,7 @@ use branches::{
     NewBranchEvent,
 };
 use changes::{ChangedFile, ChangesEvent, ChangesView, Mode, Select};
+use clone::{CloneDialog, CloneEvent};
 use credentials::{CredentialsEvent, CredentialsPanel};
 use timeline::Timeline;
 use explorer::{Explorer, ExplorerEvent};
@@ -73,6 +77,8 @@ gpui_kit::actions!(
         OpenFolder,
         /// Switch to another project: the picker of recent folders.
         OpenRecent,
+        /// Copy a repository from GitHub, or elsewhere, and open it.
+        CloneRepository,
         ToggleSidebar,
         /// Show or hide the project's notes and to-do list.
         ToggleNotes,
@@ -146,6 +152,7 @@ const FONT_SIZE_STEP: Pixels = px(1.);
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
+        BookMarked,
         BookOpen,
         Circle,
         Columns2,
@@ -165,6 +172,7 @@ gpui_kit::assets::icon_assets!(
         CloudUpload,
         FolderPlus,
         GitBranch,
+        GitFork,
         GitMerge,
         GitPullRequest,
         KeyRound,
@@ -290,6 +298,7 @@ fn app_menus(checks: MenuChecks) -> Vec<Menu> {
             MenuItem::action("Open File…", OpenFile),
             MenuItem::action("Open Folder…", OpenFolder),
             MenuItem::action("Open Recent…", OpenRecent),
+            MenuItem::action("Clone Repository…", CloneRepository),
             MenuItem::separator(),
             MenuItem::action("Save", SaveFile),
             MenuItem::action("Save As…", SaveFileAs),
@@ -541,6 +550,12 @@ struct Workspace {
     new_branch_dialog: Option<(Entity<NewBranchDialog>, Subscription)>,
     /// A question or message about a branch operation.
     message_dialog: Option<(Entity<MessageDialog>, Subscription)>,
+    /// "Clone a repository", from the first time it's opened: a clone goes
+    /// on while the dialog is hidden.
+    clone_dialog: Option<(Entity<CloneDialog>, [Subscription; 2])>,
+    clone_visible: bool,
+    /// A repository cloned while the dialog was hidden, to offer to open.
+    cloned: Option<PathBuf>,
     /// The checked-out branch, `None` when no branch is (unlike `branch`,
     /// which then holds the commit).
     on_branch: Option<String>,
@@ -697,6 +712,9 @@ impl Workspace {
             merge_dialog: None,
             new_branch_dialog: None,
             message_dialog: None,
+            clone_dialog: None,
+            clone_visible: false,
+            cloned: None,
             on_branch: None,
             sync: None,
             git_busy: None,
@@ -984,6 +1002,9 @@ impl Workspace {
         self.notes
             .update(cx, |notes, cx| notes.set_project(folder.clone(), window, cx));
         self.sidebar_visible = true;
+        if self.cloned.as_deref().is_some_and(|cloned| projects::same_folder(cloned, &folder)) {
+            self.cloned = None;
+        }
         self.remember_opened(folder.clone(), cx);
         self.restore_session(&folder, window, cx);
         self.refresh_repo(cx);
@@ -1065,7 +1086,75 @@ impl Workspace {
         match event {
             ProjectPickerEvent::Open(folder) => self.open_project(folder.clone(), window, cx),
             ProjectPickerEvent::OpenFolder => self.open_folder(&OpenFolder, window, cx),
+            ProjectPickerEvent::Clone => self.clone_repository(&CloneRepository, window, cx),
             ProjectPickerEvent::Dismissed => {}
+        }
+    }
+
+    // ---- Cloning -------------------------------------------------------------
+
+    /// Show the "Clone a repository" dialog, or the clone it's running.
+    fn clone_repository(&mut self, _: &CloneRepository, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_picker(window, cx);
+        self.hide_branches(window, cx);
+        self.close_dialogs(window, cx);
+        let dialog = match &self.clone_dialog {
+            Some((dialog, _)) => dialog.clone(),
+            None => {
+                let dialog = cx.new(|cx| CloneDialog::new(window, cx));
+                let subscriptions = [
+                    cx.subscribe_in(&dialog, window, Self::on_clone_event),
+                    // The status bar shows how far a hidden clone is.
+                    cx.observe(&dialog, |_, _, cx| cx.notify()),
+                ];
+                self.clone_dialog = Some((dialog.clone(), subscriptions));
+                dialog
+            }
+        };
+        self.clone_visible = true;
+        dialog.update(cx, |dialog, cx| dialog.shown(window, cx));
+        cx.notify();
+    }
+
+    fn on_clone_event(
+        &mut self,
+        _: &Entity<CloneDialog>,
+        event: &CloneEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.clone() {
+            CloneEvent::Close => self.close_dialogs(window, cx),
+            CloneEvent::Failed { name } => {
+                // The dialog says why, and the status bar leads back to it.
+                if !self.clone_visible {
+                    self.set_status(format!("Couldn't clone {name}."), true, cx);
+                }
+            }
+            CloneEvent::Cloned { folder, warning } => {
+                // On the list of projects either way, even if it isn't
+                // opened now.
+                self.remember_opened(folder.clone(), cx);
+                if self.clone_visible {
+                    self.close_dialogs(window, cx);
+                    self.open_project(folder.clone(), window, cx);
+                } else {
+                    // The user went on with something else: don't take it away.
+                    self.set_status(format!("Cloned {}.", folder.display()), false, cx);
+                    self.cloned = Some(folder.clone());
+                }
+                if let Some(warning) = warning {
+                    let title = format!("Cloned {}, but not all of it", projects::folder_name(&folder));
+                    self.git_failed(title, warning, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Open the repository cloned while the dialog was hidden.
+    fn open_cloned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.cloned.take() {
+            self.open_project(folder, window, cx);
         }
     }
 
@@ -1275,7 +1364,11 @@ impl Workspace {
             self.merge_dialog.take().is_some(),
             self.new_branch_dialog.take().is_some(),
             self.message_dialog.take().is_some(),
+            std::mem::take(&mut self.clone_visible),
         ];
+        if closed[3] && let Some((dialog, _)) = &self.clone_dialog {
+            dialog.update(cx, |dialog, _| dialog.hidden());
+        }
         if closed.contains(&true) {
             self.focus_active(window, cx);
             cx.notify();
@@ -1341,6 +1434,7 @@ impl Workspace {
         dialog.read(cx).focus_handle(cx).focus(window, cx);
         self.merge_dialog = None;
         self.new_branch_dialog = None;
+        self.clone_visible = false;
         self.message_dialog = Some((dialog, subscription));
         cx.notify();
     }
@@ -3502,6 +3596,11 @@ impl Workspace {
                             &format!("{} {}", shortcut("K"), shortcut("O")),
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.open_folder(&OpenFolder, window, cx))),
+                    )
+                    .child(
+                        action("empty-clone", "Clone Repository…", &shortcut("Shift+O")).on_click(
+                            cx.listener(|this, _, window, cx| this.clone_repository(&CloneRepository, window, cx)),
+                        ),
                     ),
             )
     }
@@ -3600,6 +3699,61 @@ impl Workspace {
         Some(element)
     }
 
+    /// A clone while its dialog is hidden, for the status bar: how far it
+    /// is, that it failed, or that it's ready to open.
+    fn render_clone_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.clone_visible {
+            return None;
+        }
+        let theme = cx.theme();
+        let (foreground, accent, danger) = (theme.foreground, theme.primary, theme.danger);
+        let item = |id: &'static str| {
+            div()
+                .id(id)
+                .h_flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .hover(|style| style.text_color(foreground))
+        };
+        let show = cx.listener(|this, _: &ClickEvent, window, cx| this.clone_repository(&CloneRepository, window, cx));
+        if let Some((dialog, _)) = &self.clone_dialog {
+            let dialog = dialog.read(cx);
+            if let Some((name, fraction)) = dialog.running() {
+                return Some(
+                    item("clone-running")
+                        .child(Spinner::new().xsmall())
+                        .child(format!("Cloning {name} {:.0}%", fraction * 100.))
+                        .tooltip(|window, cx| Tooltip::new("Show the clone").build(window, cx))
+                        .on_click(show)
+                        .into_any_element(),
+                );
+            }
+            if dialog.failed() {
+                return Some(
+                    item("clone-failed")
+                        .text_color(danger)
+                        .child(Icon::new(IconName::TriangleAlert).xsmall())
+                        .child("Clone failed")
+                        .tooltip(|window, cx| Tooltip::new("See what went wrong").build(window, cx))
+                        .on_click(show)
+                        .into_any_element(),
+                );
+            }
+        }
+        let folder = self.cloned.as_ref()?;
+        Some(
+            item("clone-ready")
+                .text_color(accent)
+                .child(Icon::new(IconName::FolderOpen).xsmall())
+                .child(format!("Open {}", projects::folder_name(folder)))
+                .tooltip(|window, cx| Tooltip::new("The clone is ready. Open it as a project").build(window, cx))
+                .on_click(cx.listener(|this, _, window, cx| this.open_cloned(window, cx)))
+                .into_any_element(),
+        )
+    }
+
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let doc = self.active_document();
@@ -3667,6 +3821,7 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.toggle_notes(&ToggleNotes, window, cx)));
 
         let update = self.render_update_status(cx);
+        let clone = self.render_clone_status(cx);
         let theme = cx.theme();
 
         let (message, message_color) = match &self.status {
@@ -3733,6 +3888,7 @@ impl Workspace {
                     .flex_none()
                     .gap_4()
                     .when_some(self.fps.as_ref(), |row, meter| row.child(meter.label()))
+                    .children(clone)
                     .children(update)
                     .children(file_info.into_iter().flatten())
                     .child(credentials_button)
@@ -3849,6 +4005,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_file))
             .on_action(cx.listener(Self::open_file))
             .on_action(cx.listener(Self::open_folder))
+            .on_action(cx.listener(Self::clone_repository))
             .on_action(cx.listener(Self::open_recent))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_notes))
@@ -4016,15 +4173,19 @@ impl Render for Workspace {
                         .child(self.branches.clone()),
                 )
             })
-            // "Create a branch" and "Merge into", in the middle, over a
-            // dimmed window.
+            // "Create a branch", "Merge into" and "Clone a repository", in the
+            // middle, over a dimmed window.
             .map(|root| {
                 // A message sizes itself; the others have a set height.
                 let dialog = match (&self.message_dialog, &self.new_branch_dialog, &self.merge_dialog) {
                     (Some((dialog, _)), _, _) => Some((dialog.clone().into_any_element(), None)),
                     (_, Some((dialog, _)), _) => Some((dialog.clone().into_any_element(), Some(px(320.)))),
                     (_, _, Some((dialog, _))) => Some((dialog.clone().into_any_element(), Some(px(540.)))),
-                    _ => None,
+                    _ => self
+                        .clone_dialog
+                        .as_ref()
+                        .filter(|_| self.clone_visible)
+                        .map(|(dialog, _)| (dialog.clone().into_any_element(), Some(dialog.read(cx).height()))),
                 };
                 let Some((dialog, height)) = dialog else {
                     return root;
@@ -4083,6 +4244,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("o"), OpenFile, context),
         KeyBinding::new(concat!(primary!("k"), " ", primary!("o")), OpenFolder, context),
         KeyBinding::new(primary!("alt-o"), OpenRecent, context),
+        KeyBinding::new(primary!("shift-o"), CloneRepository, context),
         KeyBinding::new(primary!("b"), ToggleSidebar, context),
         KeyBinding::new(primary!("alt-b"), ToggleNotes, context),
         KeyBinding::new(primary!("alt-k"), ToggleCredentials, context),
@@ -4119,6 +4281,7 @@ fn bind_keys(cx: &mut App) {
     terminal_panel::bind_keys(cx);
     credentials::bind_keys(cx);
     branches::bind_keys(cx);
+    clone::bind_keys(cx);
     explorer::bind_keys(cx);
     changes::bind_keys(cx);
 }

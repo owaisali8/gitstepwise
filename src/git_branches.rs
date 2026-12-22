@@ -459,7 +459,7 @@ fn op(command: &mut Command) -> Result<String, String> {
 }
 
 /// What Git said when it failed, without its hints and "error:" labels.
-fn error_text(stderr: &[u8], stdout: &[u8]) -> String {
+pub(crate) fn error_text(stderr: &[u8], stdout: &[u8]) -> String {
     let stderr = String::from_utf8_lossy(stderr);
     let stdout = String::from_utf8_lossy(stdout);
     let text = if stderr.trim().is_empty() { stdout } else { stderr };

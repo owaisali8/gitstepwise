@@ -30,17 +30,17 @@ CI (`.github/workflows/ci.yml`, windows-latest) runs `cargo build --locked --all
 It's one binary crate. `src/main.rs` holds `Workspace`, the root view, which owns everything else:
 
 - **Documents**: one tab per open file, each with its own `EditorState`.
-- **Child views**: `Explorer`, `ChangesView`, `NotesPanel`, `CredentialsPanel`, `BranchesPanel` (and the `MergeDialog`, `NewBranchDialog` and `MessageDialog` while they show), the optional `TerminalPanel` (which holds a `TerminalView` for each split terminal), and the `ProjectPicker` while it shows.
+- **Child views**: `Explorer`, `ChangesView`, `NotesPanel`, `CredentialsPanel`, `BranchesPanel` (and the `MergeDialog`, `NewBranchDialog` and `MessageDialog` while they show), the `CloneDialog` from its first use, the optional `TerminalPanel` (which holds a `TerminalView` for each split terminal), and the `ProjectPicker` while it shows.
 - **Repository state**: the `git::Repo` and the `Timeline`.
 
 **How the views talk:**
-- **Upward, by events:** child views emit events (`ExplorerEvent`, `ChangesEvent`, `CredentialsEvent`, `BranchesEvent`, `TerminalPanelEvent`) that `Workspace` subscribes to in `Workspace::new`. The terminal panel is created on first use, so its subscription is made in `start_terminal`. Each `TerminalView` emits `TerminalEvent` to its panel.
+- **Upward, by events:** child views emit events (`ExplorerEvent`, `ChangesEvent`, `CredentialsEvent`, `BranchesEvent`, `CloneEvent`, `TerminalPanelEvent`) that `Workspace` subscribes to in `Workspace::new`. The terminal panel is created on first use, so its subscription is made in `start_terminal`. Each `TerminalView` emits `TerminalEvent` to its panel.
 - **Downward, by direct calls:** `Workspace` calls into child views with `entity.update(cx, ...)`.
 - **Rule:** new cross-view behavior goes through an event plus a `Workspace` handler. Child views don't hold references to each other.
 
 **Actions, keys and menus:**
 - **Actions:** each module declares its own with `gpui_kit::actions!` and binds keys in its `bind_keys`. `main.rs`'s `bind_keys` calls all of them.
-- **Key contexts:** each view has its own key context: `"TextEditor"` for the workspace, and `"Explorer"`, `"Changes"`, `"Terminal"`, `"Credentials"` and `"Branches"` inside it. The workspace's bindings apply in every child view too.
+- **Key contexts:** each view has its own key context: `"TextEditor"` for the workspace, and `"Explorer"`, `"Changes"`, `"Terminal"`, `"Credentials"`, `"Branches"` and `"Clone"` inside it. The workspace's bindings apply in every child view too.
 - **Taking a key from an outer view:** a binding in a more specific context wins. Key bindings run before `on_key_down` handlers, and a handled action stops there. So a child view that wants a key an outer context binds must bind it in its own context; handling it in `on_key_down` isn't enough. That's why the terminal binds Tab (the window uses it to move focus) and Ctrl+Shift+V (`PasteClipboard`; the workspace binds it to the Markdown preview). The terminal panel's keys are bound in `"Terminal"` too, and their actions bubble up to the panel or the workspace.
 - **Keystrokes:** `KeyBinding::new` needs `&'static str` and doesn't resolve `secondary-`. Build keystrokes with the `primary!` macro (`concat!`, Cmd on macOS and Ctrl elsewhere), not `format!`. It's defined separately in `main.rs` and `explorer.rs`, so a new module that needs it gets its own copy. `KeyBinding::new` panics on a keystroke it can't parse, which stops the app at startup; `terminal_panel.rs` builds its list in a function so a test can check it.
 - **Menus:** the View menu's check marks come from `MenuChecks`. `sync_menus` runs on every render and reinstalls the menus only when a check changes. A new checked or disabled menu state needs a field there.
@@ -105,6 +105,12 @@ It's one binary crate. `src/main.rs` holds `Workspace`, the root view, which own
 - `MessageDialog` stands in for `window.prompt` for branch questions and Git's errors: GPUI's fallback prompt on Linux doesn't wrap text. `Workspace::ask` shows one and calls back with the button pressed.
 - The views only emit events; `Workspace` runs every operation through `run_git` (one at a time, in the background, with `git_busy` shown on the fetch button), after `confirm_close_all` where files change. `after_git` then reloads tabs without unsaved changes from disk (`reload_clean_documents`; a tab whose file is gone closes), and refreshes the explorer, the gutter, the Changes view, the timeline (a new HEAD starts it afresh) and the list.
 - The toolbar under the title bar (`render_toolbar`, `TOOLBAR_HEIGHT` tall) holds "Current project", "Current branch" and the fetch button. The "Current branch" button records where it's drawn (a `canvas` into `branch_button`), so the list opens under it. `Repo::stamp` includes `FETCH_HEAD`, so a fetch made elsewhere updates the fetch button.
+
+**Cloning (`clone.rs`, `git_clone.rs`, `github.rs`):**
+- `git_clone.rs` has no UI. `Source::parse` turns what was typed into a URL and a folder name; it refuses anything starting with a hyphen and unknown schemes like `ext::`, which Git would run. `clone` runs `git clone --recursive --progress` with `LC_ALL=C`, so `CloneProgress` can read the stages. `Canceller` kills Git from another thread, and `clone` then removes the folder. A clone that got its `.git` but failed later (a submodule, a file name) counts as `Cloned` with a warning.
+- `github.rs` lists the user's repositories with the login from `git credential fill`; the app has no sign-in of its own and doesn't store the token. Unless the user pressed Sign In, `GCM_INTERACTIVE=never` keeps Git Credential Manager from opening a window. A login GitHub refuses is dropped with `git credential reject` only when the user signs in again.
+- `CloneDialog` is created on first use and kept, since it runs the clone and goes on while hidden (`clone_visible`). The status bar shows a hidden clone (`render_clone_status`). A clone that ends while the dialog shows opens as a project at once; one that ends while it's hidden is offered in the status bar (`cloned`). `on_app_quit` cancels a running one and waits for it to clear up.
+- `Projects::clone_folder` remembers where the last clone went.
 
 **Updates (`updater.rs`):**
 - `Updater` is an entity owned by `Workspace`. It asks GitHub's API for the latest release of the repository named by `repository` in `Cargo.toml`, with `ureq`, in `cx.background_spawn`. Versions are compared with `semver` against `CARGO_PKG_VERSION`.

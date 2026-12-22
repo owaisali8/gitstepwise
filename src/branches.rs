@@ -263,11 +263,11 @@ impl BranchList {
     }
 }
 
-fn filter_input(placeholder: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
+pub(crate) fn filter_input(placeholder: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
 }
 
-fn render_filter(filter: &Entity<InputState>, muted: Hsla) -> Input {
+pub(crate) fn render_filter(filter: &Entity<InputState>, muted: Hsla) -> Input {
     Input::new(filter)
         .small()
         .cleanable(true)
@@ -275,7 +275,7 @@ fn render_filter(filter: &Entity<InputState>, muted: Hsla) -> Input {
 }
 
 /// A dialog's title row, with a close button.
-fn dialog_header<V: EventEmitter<E> + 'static, E: Clone + 'static>(
+pub(crate) fn dialog_header<V: EventEmitter<E> + 'static, E: Clone + 'static>(
     title: impl IntoElement,
     close: E,
     cx: &mut Context<V>,

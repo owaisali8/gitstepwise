@@ -72,6 +72,23 @@ was made. Step through until you've seen everything, then commit.
   one for the current branch, on GitHub or GitLab, in your browser.
 - The **Branch** menu has all of these too.
 
+**Cloning, as in GitHub Desktop**
+
+- File → Clone Repository… (or Ctrl+Shift+O, or the button in the list of
+  projects) copies a repository to your computer and opens it as a project.
+- The **GitHub.com** tab lists your repositories: your own, then those of your
+  organizations and the ones shared with you. Type to filter them, and
+  double-click one, or press Enter, to clone it. It uses the GitHub login Git
+  has. If there's none, **Sign In to GitHub** has Git sign in, in your browser
+  (this needs Git Credential Manager, which comes with Git for Windows).
+- The **URL** tab takes any repository's address: a GitHub page, `owner/name`,
+  or a GitLab, Bitbucket or SSH address.
+- Repositories go in `Documents/GitHub`, or next to the last one you cloned.
+  Change **Local path** to put one somewhere else.
+- **Keep Working** hides the dialog while a big repository comes down. The
+  status bar shows how far it is, and offers to open it when it's done.
+  Cancelling, or quitting, removes what was copied so far.
+
 **Projects**
 
 - Open a folder and it becomes a project. Switch to another, as in Zed, with
@@ -213,6 +230,7 @@ On macOS, use Cmd in place of Ctrl.
 | New file / Open file | Ctrl+N / Ctrl+O |
 | Open folder | Ctrl+K, then Ctrl+O |
 | Switch project | Ctrl+Alt+O |
+| Clone a repository | Ctrl+Shift+O |
 | Show or hide notes and to-dos | Ctrl+Alt+B |
 | Open the Credentials tab, or close it | Ctrl+Alt+K |
 | Branches / new branch / merge into the current branch | Ctrl+Shift+B / Ctrl+Shift+N / Ctrl+Shift+M |
@@ -289,11 +307,14 @@ starts again from the new commit.
 | `src/main.rs` | The window: title bar and menus, tabs, editor, status bar and shortcuts |
 | `src/branches.rs` | The list of branches, and the dialogs to create a branch and to merge one |
 | `src/changes.rs` | The Changes tab: timeline, by-file and all-files review, and commit history |
+| `src/clone.rs` | The dialog to clone a repository, and the list of your repositories on GitHub |
 | `src/credentials.rs` | The credentials panel: searching, copying and editing credentials |
 | `src/timeline.rs` | The file watcher and the edit timeline |
 | `src/vault.rs` | The encrypted credentials vault and its search |
 | `src/git.rs` | Reading the repository through the `git` command, and line diffs |
 | `src/git_branches.rs` | Branches through `git`: listing, switching, merging, stashing, fetch, pull and push |
+| `src/git_clone.rs` | Cloning through `git`: addresses, progress and cancelling |
+| `src/github.rs` | Your repositories, from GitHub's API |
 | `src/explorer.rs` | The file explorer |
 | `src/file_icons.rs` | The explorer's icon and color for each kind of file |
 | `src/markdown.rs` | Where the Markdown preview's links and images lead |

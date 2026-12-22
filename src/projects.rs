@@ -56,6 +56,9 @@ pub struct Todo {
 pub struct Projects {
     version: u32,
     projects: Vec<Project>,
+    /// The folder the last repository was cloned into, for the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clone_folder: Option<PathBuf>,
     /// Where the list is kept; `None` when there's no config folder.
     #[serde(skip)]
     file: Option<PathBuf>,
@@ -93,6 +96,7 @@ impl Projects {
         let saved = Self {
             version: FILE_VERSION,
             projects: self.projects.clone(),
+            clone_folder: self.clone_folder.clone(),
             file: None,
         };
         let result = serde_json::to_vec_pretty(&saved)
@@ -160,6 +164,21 @@ impl Projects {
         project.notes = notes.to_string();
         project.todos = todos.to_vec();
         true
+    }
+
+    /// Where to clone repositories: next to the last one, else in
+    /// `Documents/GitHub`, as GitHub Desktop does.
+    pub fn clone_folder(&self) -> PathBuf {
+        self.clone_folder.clone().unwrap_or_else(|| {
+            dirs::document_dir()
+                .or_else(dirs::home_dir)
+                .unwrap_or_default()
+                .join("GitHub")
+        })
+    }
+
+    pub fn set_clone_folder(&mut self, folder: PathBuf) {
+        self.clone_folder = Some(folder);
     }
 
     pub fn remove(&mut self, path: &Path) {
@@ -362,7 +381,7 @@ impl ListDelegate for ProjectList {
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<ListState<Self>>) -> impl IntoElement {
         let message = if self.projects.is_empty() {
-            "No other projects yet. Open a folder to add one."
+            "No other projects yet. Open a folder or clone a repository to add one."
         } else {
             "No project matches."
         };
@@ -409,6 +428,8 @@ pub enum ProjectPickerEvent {
     Open(PathBuf),
     /// Choose a folder that isn't on the list yet.
     OpenFolder,
+    /// Clone a repository to add.
+    Clone,
     Dismissed,
 }
 
@@ -486,11 +507,22 @@ impl Render for ProjectPicker {
                     .text_color(theme.muted_foreground)
                     .child("Enter to open · Esc to close")
                     .child(
-                        Button::new("picker-open-folder")
-                            .ghost()
-                            .xsmall()
-                            .label("Open Folder…")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectPickerEvent::OpenFolder))),
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("picker-clone")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clone Repository…")
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectPickerEvent::Clone))),
+                            )
+                            .child(
+                                Button::new("picker-open-folder")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Open Folder…")
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectPickerEvent::OpenFolder))),
+                            ),
                     ),
             )
     }
@@ -599,6 +631,16 @@ mod tests {
         assert_eq!(Projects::from_json(&json).list(), projects.list());
         assert!(Projects::from_json(b"not json").list().is_empty());
         assert!(Projects::from_json(br#"{"version": 99, "projects": []}"#).list().is_empty());
+    }
+
+    #[test]
+    fn the_folder_for_clones_is_remembered() {
+        let mut projects = Projects::default();
+        assert!(projects.clone_folder().ends_with("GitHub"));
+        projects.version = super::FILE_VERSION;
+        projects.set_clone_folder("/code".into());
+        let json = serde_json::to_vec(&projects).unwrap();
+        assert_eq!(Projects::from_json(&json).clone_folder(), Path::new("/code"));
     }
 
     #[test]
